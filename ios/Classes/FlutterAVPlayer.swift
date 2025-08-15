@@ -52,25 +52,43 @@ final class FlutterAVPlayer: NSObject, FlutterPlatformView {
 
 // MARK: - Helpers
 private extension FlutterAVPlayer {
-    /// Finds the app's current FlutterViewController in a safe, iOS 13+ friendly way.
+    /// Finds the app's current FlutterViewController in a safe, iOS 13+ friendly way
+    /// without touching AppDelegate.window (avoids optional-chaining/compiler issues).
     static func getFlutterViewController() -> FlutterViewController? {
-        // 1) Prefer the key window from connected scenes
-        if let root = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .flatMap({ $0.windows })
-            .first(where: { $0.isKeyWindow })?
-            .rootViewController
-        {
-            if let flutter = root as? FlutterViewController { return flutter }
-            if let flutter = root.presentedViewController as? FlutterViewController { return flutter }
+        // 1) Search key window via connected scenes (iOS 13+)
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            if let root = windowScene.windows.first(where: { $0.isKeyWindow })?.rootViewController {
+                if let flutter = findFlutterVC(from: root) { return flutter }
+            }
         }
 
-        // 2) Fallback to AppDelegate.window (can be nil or double-optional on newer SDKs)
-        if let appDelegate = UIApplication.shared.delegate as? FlutterAppDelegate,
-           let root = appDelegate.window??.rootViewController {
-            return (root as? FlutterViewController) ?? (root.presentedViewController as? FlutterViewController)
+        // 2) Fallback: older API that still works if connectedScenes is empty
+        if let root = UIApplication.shared.windows.first(where: { $0.isKeyWindow })?.rootViewController {
+            if let flutter = findFlutterVC(from: root) { return flutter }
         }
 
+        return nil
+    }
+
+    /// Walks the presented stack and common container types to find a FlutterViewController.
+    static func findFlutterVC(from root: UIViewController?) -> FlutterViewController? {
+        guard let root = root else { return nil }
+        if let fvc = root as? FlutterViewController { return fvc }
+        if let presented = root.presentedViewController, let fvc = presented as? FlutterViewController {
+            return fvc
+        }
+        // Also check common containers
+        if let nav = root as? UINavigationController {
+            return findFlutterVC(from: nav.visibleViewController ?? nav.topViewController)
+        }
+        if let tab = root as? UITabBarController {
+            return findFlutterVC(from: tab.selectedViewController)
+        }
+        // As a last try, scan children
+        for child in root.children {
+            if let fvc = findFlutterVC(from: child) { return fvc }
+        }
         return nil
     }
 }
